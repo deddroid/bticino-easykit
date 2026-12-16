@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- GUI: an About section at the end of Settings with name, version, what the
+  app does, license, credits, links to the GitHub page and to report a
+  problem, and the non-affiliation note. The tray menu has an About entry
+  that opens it.
+
+### Fixed
+- GUI: Show and Quit from the tray (or starting a second copy) now act on
+  the open window right away instead of waiting until it is closed.
+
 ## [0.2.0] - 2026-11-02
 
 ### Added

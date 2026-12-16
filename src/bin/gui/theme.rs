@@ -114,3 +114,11 @@ pub fn big_button(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) ->
 pub fn muted(text: impl Into<String>) -> RichText {
     RichText::new(text.into()).color(MUTED)
 }
+
+/// Label on the left, value on the right.
+pub fn value_row(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(muted(label));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
+    });
+}

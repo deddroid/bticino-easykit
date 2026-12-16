@@ -1,4 +1,4 @@
-//! The egui application: Home, Live, Calls and Settings tabs.
+//! The egui application: Home, Live, Calls and Settings (with About) tabs.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,14 @@ use bticino_easykit::{Home, ModuleKind};
 use eframe::egui::{self, RichText};
 use serde_json::Value;
 
+use crate::tray::TrayEvent;
 use crate::{images, theme};
+
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+/// The repository has issue templates: let the user pick one.
+const NEW_ISSUE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose");
+/// Projects this app builds on (see Credits in the README).
+const BASED_ON: &str = "pybticino, bticino_intercom, pyatmo, fcm_receiver.rs";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -49,6 +56,8 @@ pub struct Shared {
     pub ctx: Option<egui::Context>,
     pub state: State,
     pub quit: bool,
+    /// Tray requests for the open window.
+    pub requests: Vec<TrayEvent>,
 }
 
 /// Everything the UI shows, fed by worker updates.
@@ -144,6 +153,8 @@ pub struct App {
     /// Width of the live control bar in the previous frame, to centre it.
     bar_width: f32,
     shots: Option<Screenshots>,
+    /// Scroll the Settings tab to the About section on the next frame.
+    reveal_about: bool,
     pub on_ring: OnRing,
 }
 
@@ -215,6 +226,7 @@ impl App {
             logo,
             bar_width: 0.0,
             shots,
+            reveal_about: false,
             on_ring,
         }
     }
@@ -277,6 +289,24 @@ impl App {
         self.images.poll(ctx);
     }
 
+    fn tray_requests(&mut self, ctx: &egui::Context) {
+        let requests = std::mem::take(&mut self.shared.lock().unwrap().requests);
+        for request in requests {
+            match request {
+                TrayEvent::Show => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+                TrayEvent::About => {
+                    self.tab = Tab::Settings;
+                    self.reveal_about = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                TrayEvent::Quit => {
+                    self.shared.lock().unwrap().quit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
     fn screenshots(&mut self, ctx: &egui::Context) {
         let Some(sh) = &mut self.shots else { return };
         let shot = sh.image.lock().unwrap().take();
@@ -328,6 +358,7 @@ fn now_unix() -> i64 {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain(ctx);
+        self.tray_requests(ctx);
         self.screenshots(ctx);
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && !self.settings.tray {
@@ -972,6 +1003,11 @@ impl App {
                 self.send(Command::Logout);
             }
         });
+        ui.add_space(8.0);
+        let about = ui.scope(|ui| about_card(ui, lang)).response;
+        if std::mem::take(&mut self.reveal_about) {
+            about.scroll_to_me(Some(egui::Align::TOP));
+        }
         if self.settings != before && self.shots.is_none() {
             if self.settings.autostart != before.autostart {
                 if let Err(e) = crate::autostart::set(self.settings.autostart) {
@@ -981,6 +1017,26 @@ impl App {
             let _ = self.settings.save();
         }
     }
+}
+
+/// Name, what the app does, version, license, credits, links and the
+/// non-affiliation note.
+fn about_card(ui: &mut egui::Ui, lang: Lang) {
+    theme::card(ui, Some(t(lang, "about")), |ui| {
+        ui.label(RichText::new(env!("CARGO_PKG_NAME")).size(17.0).strong());
+        ui.label(theme::muted(t(lang, "about.description")));
+        ui.add_space(4.0);
+        theme::value_row(ui, t(lang, "about.version"), env!("CARGO_PKG_VERSION"));
+        theme::value_row(ui, t(lang, "about.license"), env!("CARGO_PKG_LICENSE"));
+        theme::value_row(ui, t(lang, "about.credits"), "deddroid · Claude (Anthropic)");
+        theme::value_row(ui, t(lang, "about.based_on"), BASED_ON);
+        ui.horizontal(|ui| {
+            ui.hyperlink_to(t(lang, "about.github"), REPOSITORY);
+            ui.add_space(12.0);
+            ui.hyperlink_to(t(lang, "about.issue"), NEW_ISSUE);
+        });
+        ui.label(theme::muted(t(lang, "about.disclaimer")).size(13.0));
+    });
 }
 
 /// ▂▄▆█ from the Wi-Fi strength (0-100).
