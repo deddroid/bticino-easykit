@@ -1,4 +1,4 @@
-//! System tray icon with Show / Quit: `ksni` (StatusNotifierItem, tokio
+//! System tray icon with Show / About / Quit: `ksni` (StatusNotifierItem, tokio
 //! backend) on Linux, `tray-icon` with its own Win32 message loop on Windows.
 
 use std::sync::mpsc::Sender;
@@ -8,6 +8,8 @@ use bticino_easykit::i18n::{t, Lang};
 #[derive(Debug, Clone, Copy)]
 pub enum TrayEvent {
     Show,
+    /// Show the window on the About section.
+    About,
     Quit,
 }
 
@@ -58,6 +60,14 @@ pub fn spawn(tx: Sender<TrayEvent>, lang: Lang) {
                     ..Default::default()
                 }
                 .into(),
+                StandardItem {
+                    label: t(self.lang, "about").into(),
+                    activate: Box::new(|s: &mut Self| {
+                        let _ = s.tx.send(TrayEvent::About);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
                 ksni::MenuItem::Separator,
                 StandardItem {
                     label: t(self.lang, "tray.quit").into(),
@@ -92,9 +102,11 @@ pub fn spawn(tx: Sender<TrayEvent>, lang: Lang) {
     std::thread::spawn(move || {
         // The icon must live on a thread that pumps Win32 messages.
         let show = MenuItem::new(t(lang, "tray.show"), true, None);
+        let about = MenuItem::new(t(lang, "about"), true, None);
         let quit = MenuItem::new(t(lang, "tray.quit"), true, None);
         let menu = Menu::new();
         let _ = menu.append(&show);
+        let _ = menu.append(&about);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&quit);
         let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip(t(lang, "app.title"));
@@ -111,7 +123,12 @@ pub fn spawn(tx: Sender<TrayEvent>, lang: Lang) {
                 }
             }
             while let Ok(e) = MenuEvent::receiver().try_recv() {
-                let ev = if e.id == *show.id() { TrayEvent::Show } else if e.id == *quit.id() { TrayEvent::Quit } else { continue };
+                let ev = match &e.id {
+                    id if id == show.id() => TrayEvent::Show,
+                    id if id == about.id() => TrayEvent::About,
+                    id if id == quit.id() => TrayEvent::Quit,
+                    _ => continue,
+                };
                 if tx.send(ev).is_err() {
                     return;
                 }

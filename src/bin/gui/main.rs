@@ -59,13 +59,14 @@ fn main() {
     let screenshots = std::env::var_os("BTICINO_EASYKIT_SCREENSHOTS").is_some();
     let start_hidden = std::env::args().any(|a| a == "--minimized");
 
-    let (ctl_tx, ctl_rx) = channel::<TrayEvent>();
+    // Requests from the tray and from a second copy of the app.
+    let (req_tx, req_rx) = channel::<TrayEvent>();
     if !screenshots {
         let (show_tx, show_rx) = channel::<()>();
         if let single::Instance::Other = single::claim(show_tx) {
             return;
         }
-        let tx = ctl_tx.clone();
+        let tx = req_tx.clone();
         std::thread::spawn(move || {
             while show_rx.recv().is_ok() {
                 let _ = tx.send(TrayEvent::Show);
@@ -73,7 +74,7 @@ fn main() {
         });
     }
 
-    let shared: SharedRef = Arc::new(Mutex::new(Shared { worker: None, ctx: None, state: State::default(), quit: false }));
+    let shared: SharedRef = Arc::new(Mutex::new(Shared { worker: None, ctx: None, state: State::default(), quit: false, requests: Vec::new() }));
     if demo {
         shared.lock().unwrap().state = demo::state();
     } else {
@@ -87,9 +88,24 @@ fn main() {
         shared.lock().unwrap().worker = Some(worker);
     }
 
+    // The open window handles requests itself; otherwise the hidden loop below does.
+    let (ctl_tx, ctl_rx) = channel::<TrayEvent>();
+    let s = shared.clone();
+    std::thread::spawn(move || {
+        for request in req_rx {
+            let mut g = s.lock().unwrap();
+            if let Some(ctx) = g.ctx.clone() {
+                g.requests.push(request);
+                ctx.request_repaint();
+            } else if ctl_tx.send(request).is_err() {
+                return;
+            }
+        }
+    });
+
     let settings = Settings::load();
     if !screenshots && settings.tray {
-        tray::spawn(ctl_tx.clone(), settings.lang);
+        tray::spawn(req_tx, settings.lang);
     }
     let on_ring: app::OnRing = Arc::new(notify_ring);
 
@@ -118,6 +134,11 @@ fn main() {
         while hidden {
             match ctl_rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(TrayEvent::Show) => hidden = false,
+                Ok(TrayEvent::About) => {
+                    // The new window opens on the About section.
+                    shared.lock().unwrap().requests.push(TrayEvent::About);
+                    hidden = false;
+                }
                 Ok(TrayEvent::Quit) => return,
                 Err(_) => {}
             }
